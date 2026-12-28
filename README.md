@@ -84,7 +84,7 @@ class Build : TampBuild
 | `UpdateAsync(id, summary?, description?, customFields?)` | `POST /api/issues/{id}` | Partial update — pass only the fields you want changed. Throws if all three are null/empty. |
 | `SetStateAsync(id, stateName)` | `POST /api/issues/{id}` | Convenience for the most common Update — wraps a `CustomFieldValue.StateByName` payload. |
 | `GetByIdAsync(id, fields?)` | `GET /api/issues/{id}` | `id` can be readable (`"TAM-180"`) or internal. Default fields are id/summary/description/customFields(name,value(name)). |
-| `SearchAsync(query, top?, fields?)` | `GET /api/issues?query=...` | Query uses [YouTrack search syntax](https://www.jetbrains.com/help/youtrack/devportal/search-query-grammar.html). Common: `project:TAM #Unresolved`, `assignee:me #Open`, `created:Today`. |
+| `SearchAsync(query, top?, fields?)` | `GET /api/issues?query=...&$top=...` | `top` is the maximum number of issues returned and must be positive; without it the server's "Max issues to export" setting applies. Query uses [YouTrack search syntax](https://www.jetbrains.com/help/youtrack/devportal/search-query-grammar.html). Common: `project:TAM #Unresolved`, `assignee:me #Open`, `created:Today`. |
 | `GetProjectByShortNameAsync(shortName)` | `GET /api/admin/projects?query=...` | Case-insensitive match on `shortName`. Returns null if not found. |
 
 ### `CustomFieldValue` factories
@@ -104,10 +104,10 @@ For verbs not yet typed:
 
 ```csharp
 var tagged = await yt.GetRawAsync<JsonElement>(
-    "api/issues?query=tag:%23release&fields=idReadable,summary&top=20");
+    "api/issues?query=tag:%23release&fields=idReadable,summary&$top=20");
 ```
 
-`GetRawAsync<T>`, `PostRawAsync<T>`, `PostRawAsync` take a relative URI and a JSON-serializable body.
+`GetRawAsync<T>`, `PostRawAsync<T>`, `PostRawAsync` take a relative URI and a JSON-serializable body. YouTrack's paging parameters are `$top` and `$skip`, with the dollar sign; it ignores a bare `top` or `skip` without an error.
 
 ## Authentication
 
