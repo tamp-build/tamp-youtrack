@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -15,6 +17,8 @@ namespace Tamp.YouTrack.Tests;
 
 public sealed class IssuesTests
 {
+    private const string DefaultFields = "&fields=idReadable,summary,description,customFields(name,value(name))";
+
     private static (YouTrackClient yt, RecordingSpy spy) Fake(string responseBody = "{\"idReadable\":\"TAM-999\",\"summary\":\"new\"}")
     {
         var spy = new RecordingSpy { ResponseBody = responseBody };
@@ -146,9 +150,50 @@ public sealed class IssuesTests
         var results = await yt.Issues.SearchAsync("project:TAM #Unresolved", top: 50);
         Assert.Equal(2, results.Count);
         var req = spy.Requests.Single();
-        Assert.Equal("/api/issues", req.RequestUri!.AbsolutePath);
-        Assert.Contains("query=project%3ATAM%20%23Unresolved", req.RequestUri.Query);
-        Assert.Contains("top=50", req.RequestUri.Query);
+        Assert.Equal(HttpMethod.Get, req.Method);
+        // The whole URI, so that a parameter with a wrong name cannot pass: "top=50" is also a substring of "$top=50" (#18).
+        Assert.Equal(
+            "https://workspace.youtrack.cloud/api/issues?query=project%3ATAM%20%23Unresolved" + DefaultFields + "&$top=50",
+            req.RequestUri!.AbsoluteUri);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task Search_Rejects_A_Top_That_Is_Not_Positive(int top)
+    {
+        var (yt, spy) = Fake("[]");
+        var ex = await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => yt.Issues.SearchAsync("project:TAM", top: top));
+        Assert.Equal("top", ex.ParamName);
+        Assert.Empty(spy.Requests);
+    }
+
+    [Fact]
+    public async Task Search_Sends_The_Dollar_Sign_Unescaped_On_The_Wire()
+    {
+        // The other tests see the URI before HttpClient writes it. This one reads the request line from a socket.
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(180));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var serve = AnswerOneRequestAsync(listener, guard.Token);
+
+        using var yt = new YouTrackClient($"http://127.0.0.1:{port}/", new Secret("tok", "perma-token-xyz"));
+        var results = await yt.Issues.SearchAsync("project:TAM", top: 5, ct: guard.Token);
+
+        Assert.Empty(results);
+        Assert.Equal("GET /api/issues?query=project%3ATAM" + DefaultFields + "&$top=5 HTTP/1.1", await serve);
+    }
+
+    private static async Task<string?> AnswerOneRequestAsync(TcpListener listener, CancellationToken ct)
+    {
+        using var connection = await listener.AcceptTcpClientAsync(ct);
+        await using var stream = connection.GetStream();
+        using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+        var requestLine = await reader.ReadLineAsync(ct);
+        while (!string.IsNullOrEmpty(await reader.ReadLineAsync(ct))) { /* skip the headers */ }
+        await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]"u8.ToArray(), ct);
+        return requestLine;
     }
 
     [Fact]
@@ -156,7 +201,9 @@ public sealed class IssuesTests
     {
         var (yt, spy) = Fake("[]");
         await yt.Issues.SearchAsync("project:TAM");
-        Assert.DoesNotContain("top=", spy.Requests.Single().RequestUri!.Query);
+        Assert.Equal(
+            "https://workspace.youtrack.cloud/api/issues?query=project%3ATAM" + DefaultFields,
+            spy.Requests.Single().RequestUri!.AbsoluteUri);
     }
 
     [Fact]
@@ -241,6 +288,34 @@ public sealed class IssuesTests
         var p = await yt.Issues.GetProjectByShortNameAsync("tam");
         Assert.NotNull(p);
         Assert.Equal("0-2", p!.Id);
+    }
+
+    // ─── Every call's method and URI, against the REST reference ──────────
+
+    [Fact]
+    public async Task Every_Other_Call_Has_The_Documented_Method_And_Uri()
+    {
+        const string root = "https://workspace.youtrack.cloud/";
+        const string fields = "idReadable,summary,description,customFields(name,value(name))";
+
+        var (yt, spy) = Fake();
+        await yt.Issues.CreateAsync("0-2", "s");
+        await yt.Issues.UpdateAsync("TAM-1", summary: "s");
+        await yt.Issues.SetStateAsync("TAM-1", "Done");
+        await yt.Issues.GetByIdAsync("TAM-1");
+        spy.ResponseBody = "[]";
+        await yt.Issues.GetProjectByShortNameAsync("TAM");
+
+        Assert.Equal(
+            new[]
+            {
+                $"POST {root}api/issues?fields={fields}",
+                $"POST {root}api/issues/TAM-1?fields={fields}",
+                $"POST {root}api/issues/TAM-1?fields={fields}",
+                $"GET {root}api/issues/TAM-1?fields={fields}",
+                $"GET {root}api/admin/projects?fields=id,shortName,name&query=TAM",
+            },
+            spy.Requests.Select(r => $"{r.Method} {r.RequestUri!.AbsoluteUri}"));
     }
 
     // ─── CustomFieldValue helpers ─────────────────────────────────────────

@@ -55,11 +55,21 @@ public sealed class IssuesClient
     /// <c>GET /api/issues?query=...</c> — search using YouTrack's query syntax.
     /// Example: <c>"project:TAM #Unresolved"</c>.
     /// </summary>
+    /// <param name="query">Search query in YouTrack's syntax. It is escaped for you.</param>
+    /// <param name="top">
+    /// Maximum number of issues to return, sent as <c>$top</c>. Must be positive. When null, YouTrack applies
+    /// its own limit: the "Max issues to export" value in the server's Global Settings.
+    /// </param>
+    /// <param name="fields">Issue attributes to return, in YouTrack's <c>fields</c> syntax. When null, the wrapper's default set.</param>
+    /// <param name="ct">Token to cancel the request.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="top"/> is zero or negative.</exception>
     public async Task<IReadOnlyList<Issue>> SearchAsync(string query, int? top = null, string? fields = null, CancellationToken ct = default)
     {
         if (query is null) throw new ArgumentNullException(nameof(query));
+        if (top <= 0) throw new ArgumentOutOfRangeException(nameof(top), top, "top must be positive. Omit it to use the server's own limit.");
         var f = fields ?? DefaultIssueFields;
-        var topPart = top is null ? string.Empty : $"&top={top}";
+        // The dollar sign is part of the parameter's name. YouTrack ignores a bare "top" without an error (#18).
+        var topPart = top is null ? string.Empty : $"&$top={top}";
         var url = $"api/issues?query={Uri.EscapeDataString(query)}&fields={f}{topPart}";
         var result = await _c.GetInternal<Issue[]>(url, ct).ConfigureAwait(false);
         return result;

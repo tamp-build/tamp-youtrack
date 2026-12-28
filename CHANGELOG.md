@@ -7,6 +7,20 @@ versions follow [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-28 - `SearchAsync` applies its `top` limit
+
+### Fixed
+
+- **`Issues.SearchAsync(query, top: N)` ignored `top`** (#18). It sent `top=N`; YouTrack's parameter is `$top`, with the dollar sign, and YouTrack ignores a bare `top` without an error. The call returned every match up to the server's "Max issues to export" setting. It now sends `$top=N`.
+
+  **Who was affected:** every caller that passed `top`, in 0.1.0 to 0.2.0. A script that acted on "the first 5 results" acted on all of them.
+
+  **After upgrading:** `SearchAsync` returns at most `top` issues. If you pass `top` and relied on getting every match, raise it or leave it out. If you copied the README's `GetRawAsync` example, change its `&top=20` to `&$top=20`: the example had the same mistake.
+
+### Changed
+
+- `SearchAsync` throws `ArgumentOutOfRangeException` when `top` is zero or negative. Until now such a value was ignored like any other. Leave `top` out to use the server's own limit.
+
 ## [0.2.0] - 2026-11-20 - .NET 11 in, .NET 8 and .NET 9 out
 
 ### Changed
